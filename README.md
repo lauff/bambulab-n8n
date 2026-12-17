@@ -2,7 +2,7 @@
 
 n8n community node for Bambu Lab 3D printers via the Bambu Cloud.
 
-> Status: early development. Read operations are in place; control operations and the trigger node follow.
+> Status: early development. Read and control operations are in place; the trigger node follows.
 > Requires **self-hosted n8n** (the node uses MQTT, which n8n Cloud does not allow for community nodes).
 
 ## Operations
@@ -11,6 +11,10 @@ n8n community node for Bambu Lab 3D printers via the Bambu Cloud.
 |---|---|---|
 | Printer | Get Many | All printers bound to your account |
 | Printer | Get Status | Live status via MQTT: state, progress, temperatures, AMS, HMS errors |
+| Printer | Pause / Resume / Stop Print | Control the running print |
+| Printer | Set Light | Chamber light on/off |
+| Printer | Set Print Speed | Silent, Standard, Sport, Ludicrous |
+| Printer | Send G-Code | Raw G-code lines (use with care) |
 | Print Task | Get Many | Recent print tasks, optionally filtered by printer |
 
 ## Credentials
@@ -36,4 +40,4 @@ npm run build
 
 ## Notes
 
-Since Bambu Lab's "Authorization Control" firmware, the cloud may reject control commands from third-party software. Reading status works. A LAN mode is planned as a fallback for control.
+Since Bambu Lab's "Authorization Control" firmware, the cloud may reject some control commands from third-party software. Tested on a P3C (Dec 2026): status and light control work via the cloud. Control operations wait up to 10 s for the printer's reply and fail if the printer answers with an error; without a reply they return `acknowledged: false`. A LAN mode is planned as a fallback.

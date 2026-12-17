@@ -5,6 +5,7 @@ import type {
 	ILoadOptionsFunctions,
 	ITriggerFunctions,
 } from 'n8n-workflow';
+import { sleep } from 'n8n-workflow';
 import { connect, type MqttClient } from 'mqtt';
 
 type Ctx = IExecuteFunctions | ILoadOptionsFunctions | ITriggerFunctions;
@@ -113,10 +114,12 @@ export async function fetchPrinterStatus(
 	const session = await connectCloudMqtt.call(this, creds);
 	try {
 		return await new Promise<IDataObject>((resolve, reject) => {
-			const timer = setTimeout(
-				() => reject(new Error(`No status from printer ${serial} within ${timeoutMs / 1000}s (offline?)`)),
-				timeoutMs,
-			);
+			// `sleep` is not cancellable; `done` makes a late timeout a no-op
+			const abort = { done: false, abort: () => (abort.done = true) };
+			void sleep(timeoutMs).then(() => {
+				if (!abort.done)
+					reject(new Error(`No status from printer ${serial} within ${timeoutMs / 1000}s (offline?)`));
+			});
 			session.client.on('message', (_topic, buf) => {
 				let msg: IDataObject;
 				try {
@@ -127,18 +130,80 @@ export async function fetchPrinterStatus(
 				const print = msg.print as IDataObject | undefined;
 				// a full report carries gcode_state; small incremental pushes do not
 				if (print && print.gcode_state !== undefined) {
-					clearTimeout(timer);
+					abort.abort();
 					resolve(print);
 				}
 			});
 			session.client.subscribe(`device/${serial}/report`, (err) => {
 				if (err) {
-					clearTimeout(timer);
+					abort.abort();
 					return reject(err);
 				}
 				session.publish(serial, {
 					pushing: { sequence_id: '0', command: 'pushall', version: 1, push_target: 1 },
 				});
+			});
+		});
+	} finally {
+		await session.close();
+	}
+}
+
+export interface CommandResult extends IDataObject {
+	sent: boolean;
+	acknowledged: boolean;
+	result?: string;
+	reason?: string;
+	reply?: IDataObject;
+}
+
+/**
+ * Publishes a command (e.g. `{ print: { command: 'pause' } }`) and waits for the printer's
+ * reply with the same sequence_id. Resolves with `acknowledged: false` if no reply arrives.
+ */
+export async function sendPrinterCommand(
+	this: Ctx,
+	serial: string,
+	payload: IDataObject,
+	timeoutMs = 10_000,
+): Promise<CommandResult> {
+	const creds = (await this.getCredentials('bambuLabCloudApi')) as unknown as CloudCredentials;
+	const session = await connectCloudMqtt.call(this, creds);
+	const sequenceId = String(Math.floor(Math.random() * 1_000_000));
+	const [group] = Object.keys(payload);
+	const body: IDataObject = { ...(payload[group] as IDataObject), sequence_id: sequenceId };
+	try {
+		return await new Promise<CommandResult>((resolve, reject) => {
+			const abort = { done: false, abort: () => (abort.done = true) };
+			void sleep(timeoutMs).then(() => {
+				if (!abort.done) resolve({ sent: true, acknowledged: false, command: body.command });
+			});
+			session.client.on('message', (_topic, buf) => {
+				let msg: IDataObject;
+				try {
+					msg = JSON.parse(buf.toString());
+				} catch {
+					return;
+				}
+				const reply = msg[group] as IDataObject | undefined;
+				if (reply && String(reply.sequence_id) === sequenceId && reply.command === body.command) {
+					abort.abort();
+					resolve({
+						sent: true,
+						acknowledged: true,
+						command: body.command,
+						result: reply.result as string | undefined,
+						reason: (reply.reason as string) || undefined,
+						reply,
+					});
+				}
+			});
+			session.client.subscribe(`device/${serial}/report`, (err) => {
+				if (err) {
+					abort.abort();
+					return reject(err);
+				}
+				session.publish(serial, { [group]: body });
 			});
 		});
 	} finally {

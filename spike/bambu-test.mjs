@@ -122,7 +122,7 @@ function connectAndTest({ url, username, password, serial, insecure = false }) {
       log(`✓ MQTT connected to ${url.replace(/\/\/.*@/, '//')}`);
       client.subscribe(reportTopic, (err) => {
         if (err) { log('✗ Subscribe failed:', err.message); return finish('subscribe failed'); }
-        log(`✓ Subscribed to ${reportTopic}`);
+        log(`✓ Subscribed to device/${redact(serial)}/report`);
         client.publish(requestTopic, JSON.stringify({ pushing: { sequence_id: '1', command: 'pushall', version: 1, push_target: 1 } }));
         if (doControl) {
           const led = (m, seq) => ({ system: { sequence_id: seq, command: 'ledctrl', led_node: 'chamber_light', led_mode: m, led_on_time: 500, led_off_time: 500, loop_times: 0, interval_time: 0 } });
