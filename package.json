@@ -1,0 +1,57 @@
+{
+	"name": "n8n-nodes-bambulab",
+	"version": "0.1.0",
+	"description": "n8n community node for Bambu Lab 3D printers (Cloud API): read status, control prints and trigger workflows on printer events.",
+	"license": "MIT",
+	"homepage": "https://github.com/lauff/bambulab-n8n",
+	"keywords": [
+		"n8n-community-node-package",
+		"bambu",
+		"bambulab",
+		"3d-printing"
+	],
+	"author": {
+		"name": "Markus Lauff",
+		"email": "150673+lauff@users.noreply.github.com"
+	},
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/lauff/bambulab-n8n.git"
+	},
+	"scripts": {
+		"build": "n8n-node build",
+		"build:watch": "tsc --watch",
+		"dev": "n8n-node dev",
+		"lint": "n8n-node lint",
+		"lint:fix": "n8n-node lint --fix",
+		"release": "n8n-node release",
+		"prepublishOnly": "n8n-node prerelease"
+	},
+	"files": [
+		"dist"
+	],
+	"n8n": {
+		"n8nNodesApiVersion": 1,
+		"strict": false,
+		"credentials": [
+			"dist/credentials/BambuLabCloudApi.credentials.js"
+		],
+		"nodes": [
+			"dist/nodes/BambuLab/BambuLab.node.js",
+			"dist/nodes/BambuLabTrigger/BambuLabTrigger.node.js"
+		]
+	},
+	"dependencies": {
+		"mqtt": "^5.14.0"
+	},
+	"devDependencies": {
+		"@n8n/node-cli": "^1.6.4",
+		"eslint": "9.32.0",
+		"prettier": "3.6.2",
+		"release-it": "^21.1.0",
+		"typescript": "5.9.2"
+	},
+	"peerDependencies": {
+		"n8n-workflow": "*"
+	}
+}
