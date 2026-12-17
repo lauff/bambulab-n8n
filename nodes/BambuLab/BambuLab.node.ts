@@ -40,7 +40,9 @@ function buildCommand(this: IExecuteFunctions, operation: string, i: number): ID
 				},
 			};
 		default:
-			throw new NodeOperationError(this.getNode(), `Unknown command: ${operation}`, { itemIndex: i });
+			throw new NodeOperationError(this.getNode(), `Unknown command: ${operation}`, {
+				itemIndex: i,
+			});
 	}
 }
 
@@ -151,7 +153,8 @@ export class BambuLab implements INodeType {
 				typeOptions: { loadOptionsMethod: 'getPrinters' },
 				required: true,
 				default: '',
-				description: 'Choose from the list, or specify the serial number using an <a href="https://docs.n8n.io/code/expressions/">expression</a>. Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
+				description:
+					'Choose from the list, or specify the serial number using an <a href="https://docs.n8n.io/code/expressions/">expression</a>. Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
 				displayOptions: { show: { resource: ['printer'] }, hide: { operation: ['getAll'] } },
 			},
 			{
@@ -270,7 +273,11 @@ export class BambuLab implements INodeType {
 					});
 				} else if (resource === 'printer' && COMMANDS.includes(operation)) {
 					const serial = this.getNodeParameter('printer', i) as string;
-					const res = await sendPrinterCommand.call(this, serial, buildCommand.call(this, operation, i));
+					const res = await sendPrinterCommand.call(
+						this,
+						serial,
+						buildCommand.call(this, operation, i),
+					);
 					if (res.acknowledged && res.result && String(res.result).toLowerCase() !== 'success') {
 						throw new NodeOperationError(
 							this.getNode(),
@@ -291,16 +298,23 @@ export class BambuLab implements INodeType {
 						returnData.push({ json: t, pairedItem: { item: i } });
 					}
 				} else {
-					throw new NodeOperationError(this.getNode(), `Unsupported operation: ${resource}.${operation}`, {
-						itemIndex: i,
-					});
+					throw new NodeOperationError(
+						this.getNode(),
+						`Unsupported operation: ${resource}.${operation}`,
+						{
+							itemIndex: i,
+						},
+					);
 				}
 			} catch (error) {
 				if (this.continueOnFail()) {
 					returnData.push({ json: { error: (error as Error).message }, pairedItem: { item: i } });
 					continue;
 				}
-				if ((error as { httpCode?: string }).httpCode || (error as { response?: unknown }).response) {
+				if (
+					(error as { httpCode?: string }).httpCode ||
+					(error as { response?: unknown }).response
+				) {
 					throw new NodeApiError(this.getNode(), error as JsonObject, { itemIndex: i });
 				}
 				throw new NodeOperationError(this.getNode(), error as Error, { itemIndex: i });

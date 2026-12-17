@@ -37,7 +37,8 @@
 			"dist/credentials/BambuLabCloudApi.credentials.js"
 		],
 		"nodes": [
-			"dist/nodes/BambuLab/BambuLab.node.js"
+			"dist/nodes/BambuLab/BambuLab.node.js",
+			"dist/nodes/BambuLabTrigger/BambuLabTrigger.node.js"
 		]
 	},
 	"dependencies": {

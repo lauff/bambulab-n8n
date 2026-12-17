@@ -11,7 +11,10 @@ export class BambuLabCloudApi implements ICredentialType {
 
 	displayName = 'Bambu Lab Cloud API';
 
-	icon: Icon = { light: 'file:../nodes/BambuLab/bambulab.svg', dark: 'file:../nodes/BambuLab/bambulab.dark.svg' };
+	icon: Icon = {
+		light: 'file:../nodes/BambuLab/bambulab.svg',
+		dark: 'file:../nodes/BambuLab/bambulab.dark.svg',
+	};
 
 	documentationUrl = 'https://github.com/lauff/bambulab-n8n#credentials';
 

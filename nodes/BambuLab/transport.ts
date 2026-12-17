@@ -85,7 +85,8 @@ export async function connectCloudMqtt(this: Ctx, creds: CloudCredentials): Prom
 	});
 	return {
 		client,
-		publish: (serial, payload) => client.publish(`device/${serial}/request`, JSON.stringify(payload)),
+		publish: (serial, payload) =>
+			client.publish(`device/${serial}/request`, JSON.stringify(payload)),
 		close: async () => {
 			await client.endAsync(true);
 		},
@@ -95,7 +96,13 @@ export async function connectCloudMqtt(this: Ctx, creds: CloudCredentials): Prom
 /** Deep-merges incremental printer reports into one state object. */
 export function mergeReport(target: IDataObject, patch: IDataObject): IDataObject {
 	for (const [k, v] of Object.entries(patch)) {
-		if (v && typeof v === 'object' && !Array.isArray(v) && target[k] && typeof target[k] === 'object') {
+		if (
+			v &&
+			typeof v === 'object' &&
+			!Array.isArray(v) &&
+			target[k] &&
+			typeof target[k] === 'object'
+		) {
 			mergeReport(target[k] as IDataObject, v as IDataObject);
 		} else {
 			target[k] = v;
@@ -118,7 +125,9 @@ export async function fetchPrinterStatus(
 			const abort = { done: false, abort: () => (abort.done = true) };
 			void sleep(timeoutMs).then(() => {
 				if (!abort.done)
-					reject(new Error(`No status from printer ${serial} within ${timeoutMs / 1000}s (offline?)`));
+					reject(
+						new Error(`No status from printer ${serial} within ${timeoutMs / 1000}s (offline?)`),
+					);
 			});
 			session.client.on('message', (_topic, buf) => {
 				let msg: IDataObject;
