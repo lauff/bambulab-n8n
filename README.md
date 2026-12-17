@@ -17,7 +17,7 @@ n8n community node for Bambu Lab 3D printers via the Bambu Cloud.
 | Printer | Send G-Code | Raw G-code lines (use with care) |
 | Print Task | Get Many | Recent print tasks, optionally filtered by printer |
 
-### Bambu Lab Trigger
+### Bambu Lab Cloud Trigger
 
 Keeps an MQTT connection to the printer and starts the workflow on: print started, finished, failed, paused, resumed, progress every N %, any state change, and new errors/HMS messages. Each event carries the simplified printer status. "Test step" in the editor emits the current status once.
 
@@ -28,8 +28,8 @@ Once published: *Settings → Community Nodes → Install* → `n8n-nodes-bambul
 Before that, from a tarball (`npm pack` output) in Docker:
 
 ```bash
-docker cp n8n-nodes-bambulab-cloud-0.1.0.tgz n8n:/tmp/
-docker exec -it n8n sh -c "mkdir -p ~/.n8n/nodes && cd ~/.n8n/nodes && npm install /tmp/n8n-nodes-bambulab-cloud-0.1.0.tgz"
+docker cp n8n-nodes-bambulab-cloud-0.1.1.tgz n8n:/tmp/
+docker exec -it n8n sh -c "mkdir -p ~/.n8n/nodes && cd ~/.n8n/nodes && npm install /tmp/n8n-nodes-bambulab-cloud-0.1.1.tgz"
 docker restart n8n
 ```
 
