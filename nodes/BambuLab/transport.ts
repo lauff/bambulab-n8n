@@ -10,10 +10,28 @@ import { connect, type MqttClient } from 'mqtt';
 
 type Ctx = IExecuteFunctions | ILoadOptionsFunctions | ITriggerFunctions;
 
+export type ConnectionType = 'cloud' | 'lan';
+
 export interface CloudCredentials {
 	region: 'global' | 'china';
 	accessToken: string;
 	userId?: string;
+}
+
+export interface LanCredentials {
+	host: string;
+	serial: string;
+	accessCode: string;
+}
+
+/** Everything needed to open an MQTT session to one printer. */
+export interface MqttTarget {
+	url: string;
+	username: string;
+	password: string;
+	serial: string;
+	/** LAN printers use a self-signed certificate. */
+	insecure: boolean;
 }
 
 export const apiBaseUrl = (region: string) =>
@@ -63,35 +81,74 @@ export async function getUserId(this: Ctx, creds: CloudCredentials): Promise<str
 	throw new Error('Could not determine Bambu user ID. Please enter it in the credentials.');
 }
 
+export function lanTarget(creds: LanCredentials): MqttTarget {
+	return {
+		url: `mqtts://${creds.host.trim()}:8883`,
+		username: 'bblp',
+		password: creds.accessCode.trim(),
+		serial: creds.serial.trim(),
+		insecure: true,
+	};
+}
+
+/**
+ * Builds the MQTT target for the selected connection type.
+ * Cloud: printer serial comes from the node parameter. LAN: from the credential.
+ */
+export async function resolveTarget(
+	this: Ctx,
+	connection: ConnectionType,
+	cloudSerial?: string,
+): Promise<MqttTarget> {
+	if (connection === 'lan') {
+		const creds = (await this.getCredentials('bambuLabLanApi')) as unknown as LanCredentials;
+		return lanTarget(creds);
+	}
+	const creds = (await this.getCredentials('bambuLabCloudApi')) as unknown as CloudCredentials;
+	if (!cloudSerial) throw new Error('No printer selected');
+	return {
+		url: mqttBrokerUrl(creds.region),
+		username: `u_${await getUserId.call(this, creds)}`,
+		password: creds.accessToken,
+		serial: cloudSerial,
+		insecure: false,
+	};
+}
+
 export interface MqttSession {
 	client: MqttClient;
-	publish: (serial: string, payload: IDataObject) => void;
+	publish: (payload: IDataObject) => void;
 	close: () => Promise<void>;
 }
 
-/** Opens a cloud MQTT connection and resolves once connected. */
-export async function connectCloudMqtt(this: Ctx, creds: CloudCredentials): Promise<MqttSession> {
-	const uid = await getUserId.call(this, creds);
-	const client = connect(mqttBrokerUrl(creds.region), {
-		username: `u_${uid}`,
-		password: creds.accessToken,
+export async function openMqtt(target: MqttTarget, reconnect = false): Promise<MqttSession> {
+	const client = connect(target.url, {
+		username: target.username,
+		password: target.password,
+		rejectUnauthorized: !target.insecure,
 		clientId: `n8n-bambu-${Math.random().toString(16).slice(2, 10)}`,
 		connectTimeout: 15_000,
-		reconnectPeriod: 0,
+		reconnectPeriod: reconnect ? 10_000 : 0,
 	});
-	await new Promise<void>((resolve, reject) => {
-		client.once('connect', () => resolve());
-		client.once('error', (e) => reject(e));
-	});
+	if (!reconnect) {
+		await new Promise<void>((resolve, reject) => {
+			client.once('connect', () => resolve());
+			client.once('error', (e) => reject(e));
+		});
+	}
 	return {
 		client,
-		publish: (serial, payload) =>
-			client.publish(`device/${serial}/request`, JSON.stringify(payload)),
+		publish: (payload) =>
+			client.publish(`device/${target.serial}/request`, JSON.stringify(payload)),
 		close: async () => {
 			await client.endAsync(true);
 		},
 	};
 }
+
+export const PUSHALL = {
+	pushing: { sequence_id: '0', command: 'pushall', version: 1, push_target: 1 },
+};
 
 /** Deep-merges incremental printer reports into one state object. */
 export function mergeReport(target: IDataObject, patch: IDataObject): IDataObject {
@@ -113,20 +170,20 @@ export function mergeReport(target: IDataObject, patch: IDataObject): IDataObjec
 
 /** Requests a full status dump (`pushall`) and returns the `print` object. */
 export async function fetchPrinterStatus(
-	this: Ctx,
-	serial: string,
+	target: MqttTarget,
 	timeoutMs = 15_000,
 ): Promise<IDataObject> {
-	const creds = (await this.getCredentials('bambuLabCloudApi')) as unknown as CloudCredentials;
-	const session = await connectCloudMqtt.call(this, creds);
+	const session = await openMqtt(target);
 	try {
 		return await new Promise<IDataObject>((resolve, reject) => {
-			// `sleep` is not cancellable; `done` makes a late timeout a no-op
-			const abort = { done: false, abort: () => (abort.done = true) };
+			// `sleep` is not cancellable; `state.done` makes a late timeout a no-op
+			const state = { done: false };
 			void sleep(timeoutMs).then(() => {
-				if (!abort.done)
+				if (!state.done)
 					reject(
-						new Error(`No status from printer ${serial} within ${timeoutMs / 1000}s (offline?)`),
+						new Error(
+							`No status from printer ${target.serial} within ${timeoutMs / 1000}s (offline?)`,
+						),
 					);
 			});
 			session.client.on('message', (_topic, buf) => {
@@ -139,18 +196,16 @@ export async function fetchPrinterStatus(
 				const print = msg.print as IDataObject | undefined;
 				// a full report carries gcode_state; small incremental pushes do not
 				if (print && print.gcode_state !== undefined) {
-					abort.abort();
+					state.done = true;
 					resolve(print);
 				}
 			});
-			session.client.subscribe(`device/${serial}/report`, (err) => {
+			session.client.subscribe(`device/${target.serial}/report`, (err) => {
 				if (err) {
-					abort.abort();
+					state.done = true;
 					return reject(err);
 				}
-				session.publish(serial, {
-					pushing: { sequence_id: '0', command: 'pushall', version: 1, push_target: 1 },
-				});
+				session.publish(PUSHALL);
 			});
 		});
 	} finally {
@@ -171,21 +226,19 @@ export interface CommandResult extends IDataObject {
  * reply with the same sequence_id. Resolves with `acknowledged: false` if no reply arrives.
  */
 export async function sendPrinterCommand(
-	this: Ctx,
-	serial: string,
+	target: MqttTarget,
 	payload: IDataObject,
 	timeoutMs = 10_000,
 ): Promise<CommandResult> {
-	const creds = (await this.getCredentials('bambuLabCloudApi')) as unknown as CloudCredentials;
-	const session = await connectCloudMqtt.call(this, creds);
+	const session = await openMqtt(target);
 	const sequenceId = String(Math.floor(Math.random() * 1_000_000));
 	const [group] = Object.keys(payload);
 	const body: IDataObject = { ...(payload[group] as IDataObject), sequence_id: sequenceId };
 	try {
 		return await new Promise<CommandResult>((resolve, reject) => {
-			const abort = { done: false, abort: () => (abort.done = true) };
+			const state = { done: false };
 			void sleep(timeoutMs).then(() => {
-				if (!abort.done) resolve({ sent: true, acknowledged: false, command: body.command });
+				if (!state.done) resolve({ sent: true, acknowledged: false, command: body.command });
 			});
 			session.client.on('message', (_topic, buf) => {
 				let msg: IDataObject;
@@ -196,7 +249,7 @@ export async function sendPrinterCommand(
 				}
 				const reply = msg[group] as IDataObject | undefined;
 				if (reply && String(reply.sequence_id) === sequenceId && reply.command === body.command) {
-					abort.abort();
+					state.done = true;
 					resolve({
 						sent: true,
 						acknowledged: true,
@@ -207,12 +260,12 @@ export async function sendPrinterCommand(
 					});
 				}
 			});
-			session.client.subscribe(`device/${serial}/report`, (err) => {
+			session.client.subscribe(`device/${target.serial}/report`, (err) => {
 				if (err) {
-					abort.abort();
+					state.done = true;
 					return reject(err);
 				}
-				session.publish(serial, { [group]: body });
+				session.publish({ [group]: body });
 			});
 		});
 	} finally {

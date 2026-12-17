@@ -5,17 +5,35 @@ n8n community node for Bambu Lab 3D printers via the Bambu Cloud.
 > Status: early development.
 > Requires **self-hosted n8n** (the node uses MQTT, which n8n Cloud does not allow for community nodes).
 
+## Connections
+
+Both nodes can talk to the printer in two ways, chosen per node via **Connection**:
+
+| | Bambu Cloud | LAN |
+|---|---|---|
+| Credential | Bambu Lab Cloud API (access token) | Bambu Lab LAN API (IP, serial, access code) |
+| Works from | anywhere | same network as the printer |
+| Printer list, print history | yes | no |
+| Status, control, start print | yes | yes |
+| File upload / list / delete (FTPS) | no | yes |
+
 ## Operations
 
 | Resource | Operation | Description |
 |---|---|---|
-| Printer | Get Many | All printers bound to your account |
-| Printer | Get Status | Live status via MQTT: state, progress, temperatures, AMS, HMS errors |
+| Printer | Get Many | All printers bound to your account (Cloud) |
+| Printer | Get Status | Live status: state, progress, temperatures, AMS, HMS errors |
 | Printer | Pause / Resume / Stop Print | Control the running print |
-| Printer | Set Light | Chamber light on/off |
+| Printer | Start Print | Print a file that is on the SD card (3MF plate or G-code) |
+| Printer | Set Temperature | Nozzle or bed target temperature |
+| Printer | Set Fan Speed | Part cooling, auxiliary or chamber fan in % |
+| Printer | Set Light | Chamber or work light on/off |
 | Printer | Set Print Speed | Silent, Standard, Sport, Ludicrous |
+| Printer | Load / Unload Filament | AMS tray (unit × 4 + slot, 254 = external spool) |
 | Printer | Send G-Code | Raw G-code lines (use with care) |
-| Print Task | Get Many | Recent print tasks, optionally filtered by printer |
+| File | Upload | Upload e.g. a `.gcode.3mf` to the SD card, optionally start printing right away (LAN) |
+| File | Get Many / Delete | Manage files on the SD card (LAN) |
+| Print Task | Get Many | Print history with status text and real duration (Cloud) |
 
 ### Bambu Lab Cloud Trigger
 
@@ -28,10 +46,14 @@ Once published: *Settings → Community Nodes → Install* → `n8n-nodes-bambul
 Before that, from a tarball (`npm pack` output) in Docker:
 
 ```bash
-docker cp n8n-nodes-bambulab-cloud-0.1.1.tgz n8n:/tmp/
-docker exec -it n8n sh -c "mkdir -p ~/.n8n/nodes && cd ~/.n8n/nodes && npm install /tmp/n8n-nodes-bambulab-cloud-0.1.1.tgz"
+docker cp n8n-nodes-bambulab-cloud-0.2.0.tgz n8n:/tmp/
+docker exec -it n8n sh -c "mkdir -p ~/.n8n/nodes && cd ~/.n8n/nodes && npm install /tmp/n8n-nodes-bambulab-cloud-0.2.0.tgz"
 docker restart n8n
 ```
+
+## LAN mode
+
+Enable LAN access on the printer and note IP, serial number and access code (printer display → Settings). The printer must be reachable from your n8n host on ports 8883 (MQTT) and 990 (FTPS). The printer uses a self-signed certificate, which the node accepts.
 
 ## Credentials
 

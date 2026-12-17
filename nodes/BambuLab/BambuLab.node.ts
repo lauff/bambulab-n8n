@@ -10,41 +10,23 @@ import type {
 } from 'n8n-workflow';
 import { NodeApiError, NodeConnectionTypes, NodeOperationError } from 'n8n-workflow';
 
-import { bambuApiRequest, fetchPrinterStatus, sendPrinterCommand } from './transport';
+import * as cmd from './commands';
+import { testLanConnection } from './credentialTest';
+import { deleteFile, listFiles, uploadFile } from './ftp';
 import { simplifyStatus } from './status';
+import {
+	bambuApiRequest,
+	fetchPrinterStatus,
+	resolveTarget,
+	sendPrinterCommand,
+	type ConnectionType,
+	type LanCredentials,
+} from './transport';
+import { printerProperties } from './descriptions/PrinterDescription';
+import { fileProperties } from './descriptions/FileDescription';
+import { taskProperties } from './descriptions/TaskDescription';
 
-const COMMANDS = ['pause', 'resume', 'stop', 'setLight', 'setSpeed', 'gcode'];
-
-function buildCommand(this: IExecuteFunctions, operation: string, i: number): IDataObject {
-	switch (operation) {
-		case 'pause':
-		case 'resume':
-		case 'stop':
-			return { print: { command: operation, param: '' } };
-		case 'setSpeed':
-			return { print: { command: 'print_speed', param: this.getNodeParameter('speedLevel', i) } };
-		case 'gcode': {
-			const gcode = (this.getNodeParameter('gcode', i) as string).trim();
-			return { print: { command: 'gcode_line', param: `${gcode}\n` } };
-		}
-		case 'setLight':
-			return {
-				system: {
-					command: 'ledctrl',
-					led_node: 'chamber_light',
-					led_mode: this.getNodeParameter('lightMode', i),
-					led_on_time: 500,
-					led_off_time: 500,
-					loop_times: 0,
-					interval_time: 0,
-				},
-			};
-		default:
-			throw new NodeOperationError(this.getNode(), `Unknown command: ${operation}`, {
-				itemIndex: i,
-			});
-	}
-}
+const STATUS_TEXT: Record<number, string> = { 1: 'printing', 2: 'finished', 3: 'failed' };
 
 export class BambuLab implements INodeType {
 	description: INodeTypeDescription = {
@@ -54,183 +36,61 @@ export class BambuLab implements INodeType {
 		group: ['input'],
 		version: [1],
 		subtitle: '={{$parameter["operation"] + ": " + $parameter["resource"]}}',
-		description: 'Read status of and control Bambu Lab 3D printers via the Bambu Cloud',
+		description: 'Read status of and control Bambu Lab 3D printers via the Bambu Cloud or LAN',
 		defaults: { name: 'Bambu Lab Cloud' },
 		inputs: [NodeConnectionTypes.Main],
 		outputs: [NodeConnectionTypes.Main],
 		usableAsTool: true,
-		credentials: [{ name: 'bambuLabCloudApi', required: true }],
+		credentials: [
+			{
+				name: 'bambuLabCloudApi',
+				required: true,
+				displayOptions: { show: { connection: ['cloud'] } },
+			},
+			{
+				name: 'bambuLabLanApi',
+				required: true,
+				testedBy: 'testLanConnection',
+				displayOptions: { show: { connection: ['lan'] } },
+			},
+		],
 		properties: [
+			{
+				displayName: 'Connection',
+				name: 'connection',
+				type: 'options',
+				required: true,
+				noDataExpression: true,
+				options: [
+					{
+						name: 'Bambu Cloud',
+						value: 'cloud',
+						description: 'Via your Bambu account, works from anywhere',
+					},
+					{
+						name: 'LAN',
+						value: 'lan',
+						description:
+							'Directly to the printer in your network (IP + access code), needed for file upload',
+					},
+				],
+				default: 'cloud',
+			},
 			{
 				displayName: 'Resource',
 				name: 'resource',
 				type: 'options',
 				noDataExpression: true,
 				options: [
+					{ name: 'File', value: 'file', description: 'Files on the printer SD card (LAN only)' },
+					{ name: 'Print Task', value: 'task', description: 'Print history (Cloud only)' },
 					{ name: 'Printer', value: 'printer' },
-					{ name: 'Print Task', value: 'task' },
 				],
 				default: 'printer',
 			},
-			{
-				displayName: 'Operation',
-				name: 'operation',
-				type: 'options',
-				noDataExpression: true,
-				displayOptions: { show: { resource: ['printer'] } },
-				options: [
-					{
-						name: 'Get Many',
-						value: 'getAll',
-						description: 'List many printers bound to the account',
-						action: 'Get many printers',
-					},
-					{
-						name: 'Get Status',
-						value: 'getStatus',
-						description: 'Read live status (temperatures, progress, AMS, errors)',
-						action: 'Get printer status',
-					},
-					{
-						name: 'Pause Print',
-						value: 'pause',
-						description: 'Pause the running print',
-						action: 'Pause the print',
-					},
-					{
-						name: 'Resume Print',
-						value: 'resume',
-						description: 'Resume a paused print',
-						action: 'Resume the print',
-					},
-					{
-						name: 'Send G-Code',
-						value: 'gcode',
-						description: 'Send raw G-code lines to the printer',
-						action: 'Send g code',
-					},
-					{
-						name: 'Set Light',
-						value: 'setLight',
-						description: 'Switch the chamber light on or off',
-						action: 'Set the light',
-					},
-					{
-						name: 'Set Print Speed',
-						value: 'setSpeed',
-						description: 'Change the speed profile of the running print',
-						action: 'Set print speed',
-					},
-					{
-						name: 'Stop Print',
-						value: 'stop',
-						description: 'Cancel the running print (cannot be undone)',
-						action: 'Stop the print',
-					},
-				],
-				default: 'getStatus',
-			},
-			{
-				displayName: 'Operation',
-				name: 'operation',
-				type: 'options',
-				noDataExpression: true,
-				displayOptions: { show: { resource: ['task'] } },
-				options: [
-					{
-						name: 'Get Many',
-						value: 'getAll',
-						description: 'List recent print tasks',
-						action: 'Get many print tasks',
-					},
-				],
-				default: 'getAll',
-			},
-			{
-				displayName: 'Printer Name or ID',
-				name: 'printer',
-				type: 'options',
-				typeOptions: { loadOptionsMethod: 'getPrinters' },
-				required: true,
-				default: '',
-				description:
-					'Choose from the list, or specify the serial number using an <a href="https://docs.n8n.io/code/expressions/">expression</a>. Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
-				displayOptions: { show: { resource: ['printer'] }, hide: { operation: ['getAll'] } },
-			},
-			{
-				displayName: 'Light Mode',
-				name: 'lightMode',
-				required: true,
-				type: 'options',
-				options: [
-					{ name: 'On', value: 'on' },
-					{ name: 'Off', value: 'off' },
-				],
-				default: 'on',
-				displayOptions: { show: { resource: ['printer'], operation: ['setLight'] } },
-			},
-			{
-				displayName: 'Speed',
-				name: 'speedLevel',
-				required: true,
-				type: 'options',
-				options: [
-					{ name: 'Silent (50%)', value: '1' },
-					{ name: 'Standard (100%)', value: '2' },
-					{ name: 'Sport (124%)', value: '3' },
-					{ name: 'Ludicrous (166%)', value: '4' },
-				],
-				default: '2',
-				displayOptions: { show: { resource: ['printer'], operation: ['setSpeed'] } },
-			},
-			{
-				displayName: 'G-Code',
-				name: 'gcode',
-				type: 'string',
-				typeOptions: { rows: 4 },
-				default: '',
-				required: true,
-				placeholder: 'M104 S0',
-				description: 'One or more G-code lines. Use with care: the printer executes them directly.',
-				displayOptions: { show: { resource: ['printer'], operation: ['gcode'] } },
-			},
-			{
-				displayName: 'Simplify',
-				name: 'simplify',
-				type: 'boolean',
-				default: true,
-				description:
-					'Whether to return a simplified version of the status instead of the raw report (60+ fields)',
-				displayOptions: { show: { resource: ['printer'], operation: ['getStatus'] } },
-			},
-			{
-				displayName: 'Limit',
-				name: 'limit',
-				type: 'number',
-				typeOptions: { minValue: 1, maxValue: 100 },
-				default: 50,
-				description: 'Max number of results to return',
-				displayOptions: { show: { resource: ['task'] } },
-			},
-			{
-				displayName: 'Filters',
-				name: 'filters',
-				type: 'collection',
-				placeholder: 'Add Filter',
-				default: {},
-				displayOptions: { show: { resource: ['task'] } },
-				options: [
-					{
-						displayName: 'Printer Name or ID',
-						name: 'printer',
-						type: 'options',
-						typeOptions: { loadOptionsMethod: 'getPrinters' },
-						default: '',
-						description:
-							'Only return tasks of this printer. Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
-					},
-				],
-			},
+			...printerProperties,
+			...fileProperties,
+			...taskProperties,
 		],
 	};
 
@@ -244,6 +104,7 @@ export class BambuLab implements INodeType {
 				}));
 			},
 		},
+		credentialTest: { testLanConnection },
 	};
 
 	async execute(this: IExecuteFunctions): Promise<INodeExecutionData[][]> {
@@ -252,32 +113,39 @@ export class BambuLab implements INodeType {
 
 		for (let i = 0; i < items.length; i++) {
 			try {
+				const connection = this.getNodeParameter('connection', i, 'cloud') as ConnectionType;
 				const resource = this.getNodeParameter('resource', i) as string;
 				const operation = this.getNodeParameter('operation', i) as string;
-
-				if (resource === 'printer' && operation === 'getAll') {
-					const res = await bambuApiRequest.call(this, 'GET', '/v1/iot-service/api/user/bind');
-					for (const d of (res.devices as IDataObject[]) ?? []) {
-						// never leak the LAN access code into workflow data
-						const device = { ...d };
-						delete device.dev_access_code;
-						returnData.push({ json: device, pairedItem: { item: i } });
-					}
-				} else if (resource === 'printer' && operation === 'getStatus') {
-					const serial = this.getNodeParameter('printer', i) as string;
-					const simplify = this.getNodeParameter('simplify', i) as boolean;
-					const status = await fetchPrinterStatus.call(this, serial);
-					returnData.push({
-						json: simplify ? simplifyStatus(serial, status) : { serial, ...status },
-						pairedItem: { item: i },
-					});
-				} else if (resource === 'printer' && COMMANDS.includes(operation)) {
-					const serial = this.getNodeParameter('printer', i) as string;
-					const res = await sendPrinterCommand.call(
+				const cloudOnly = () => {
+					if (connection !== 'cloud')
+						throw new NodeOperationError(
+							this.getNode(),
+							`"${operation}" needs the Cloud connection`,
+							{
+								itemIndex: i,
+							},
+						);
+				};
+				const lanCreds = async () => {
+					if (connection !== 'lan')
+						throw new NodeOperationError(
+							this.getNode(),
+							'File operations need the LAN connection',
+							{
+								itemIndex: i,
+							},
+						);
+					return (await this.getCredentials('bambuLabLanApi', i)) as unknown as LanCredentials;
+				};
+				const target = async () =>
+					await resolveTarget.call(
 						this,
-						serial,
-						buildCommand.call(this, operation, i),
+						connection,
+						connection !== 'lan' ? (this.getNodeParameter('printer', i) as string) : undefined,
 					);
+				const runCommand = async (payload: IDataObject) => {
+					const t = await target();
+					const res = await sendPrinterCommand(t, payload);
 					if (res.acknowledged && res.result && String(res.result).toLowerCase() !== 'success') {
 						throw new NodeOperationError(
 							this.getNode(),
@@ -285,25 +153,151 @@ export class BambuLab implements INodeType {
 							{ itemIndex: i },
 						);
 					}
-					returnData.push({ json: { serial, operation, ...res }, pairedItem: { item: i } });
+					return { serial: t.serial, operation, ...res };
+				};
+				const push = (json: IDataObject) => returnData.push({ json, pairedItem: { item: i } });
+
+				if (resource === 'printer') {
+					switch (operation) {
+						case 'getAll': {
+							cloudOnly();
+							const res = await bambuApiRequest.call(this, 'GET', '/v1/iot-service/api/user/bind');
+							for (const d of (res.devices as IDataObject[]) ?? []) {
+								// never leak the LAN access code into workflow data
+								const device = { ...d };
+								delete device.dev_access_code;
+								push(device);
+							}
+							break;
+						}
+						case 'getStatus': {
+							const t = await target();
+							const simplify = this.getNodeParameter('simplify', i) as boolean;
+							const status = await fetchPrinterStatus(t);
+							push(simplify ? simplifyStatus(t.serial, status) : { serial: t.serial, ...status });
+							break;
+						}
+						case 'pause':
+						case 'resume':
+						case 'stop':
+							push(await runCommand(cmd.simplePrintCommand(operation)));
+							break;
+						case 'setSpeed':
+							push(
+								await runCommand(cmd.printSpeed(this.getNodeParameter('speedLevel', i) as string)),
+							);
+							break;
+						case 'setLight':
+							push(
+								await runCommand(
+									cmd.light(
+										this.getNodeParameter('lightNode', i, 'chamber_light') as string,
+										this.getNodeParameter('lightMode', i) as string,
+									),
+								),
+							);
+							break;
+						case 'setTemperature':
+							push(
+								await runCommand(
+									cmd.temperature(
+										this.getNodeParameter('heater', i) as 'nozzle' | 'bed',
+										this.getNodeParameter('temperature', i) as number,
+									),
+								),
+							);
+							break;
+						case 'setFan':
+							push(
+								await runCommand(
+									cmd.fan(
+										this.getNodeParameter('fan', i) as '1' | '2' | '3',
+										this.getNodeParameter('fanSpeed', i) as number,
+									),
+								),
+							);
+							break;
+						case 'amsLoad':
+							push(
+								await runCommand(
+									cmd.amsLoad(
+										this.getNodeParameter('trayId', i) as number,
+										this.getNodeParameter('loadTemperature', i) as number,
+									),
+								),
+							);
+							break;
+						case 'amsUnload':
+							push(await runCommand(cmd.amsUnload()));
+							break;
+						case 'startPrint':
+							push(await runCommand(cmd.startPrint(startPrintOptions.call(this, i, 'fileName'))));
+							break;
+						case 'gcode':
+							push(await runCommand(cmd.gcodeLine(this.getNodeParameter('gcode', i) as string)));
+							break;
+						default:
+							throw new NodeOperationError(this.getNode(), `Unsupported operation: ${operation}`, {
+								itemIndex: i,
+							});
+					}
+				} else if (resource === 'file') {
+					const creds = await lanCreds();
+					if (operation === 'upload') {
+						const binaryProperty = this.getNodeParameter('binaryPropertyName', i) as string;
+						const binary = this.helpers.assertBinaryData(i, binaryProperty);
+						const data = await this.helpers.getBinaryDataBuffer(i, binaryProperty);
+						const name = (this.getNodeParameter('remoteName', i, '') as string) || binary.fileName;
+						if (!name) {
+							throw new NodeOperationError(this.getNode(), 'No file name given', { itemIndex: i });
+						}
+						const uploaded = await uploadFile(creds, name, data);
+						const result: IDataObject = { ...uploaded };
+						if (this.getNodeParameter('startAfterUpload', i, false) as boolean) {
+							const opts = startPrintOptions.call(this, i, undefined, uploaded.path);
+							result.print = await runCommand(cmd.startPrint(opts));
+						}
+						push(result);
+					} else if (operation === 'getAll') {
+						const dir = this.getNodeParameter('directory', i, '/') as string;
+						for (const f of await listFiles(creds, dir)) {
+							push({
+								name: f.name,
+								size: f.size,
+								isDirectory: f.isDirectory,
+								modifiedAt: f.modifiedAt?.toISOString() ?? f.rawModifiedAt,
+								path: `${dir.replace(/\/+$/, '')}/${f.name}`,
+							});
+						}
+					} else if (operation === 'delete') {
+						const path = this.getNodeParameter('path', i) as string;
+						await deleteFile(creds, path);
+						push({ path, deleted: true });
+					}
 				} else if (resource === 'task' && operation === 'getAll') {
+					cloudOnly();
 					const filters = this.getNodeParameter('filters', i, {}) as { printer?: string };
-					const deviceId = filters.printer;
 					const limit = this.getNodeParameter('limit', i) as number;
 					const qs: IDataObject = { limit };
-					if (deviceId) qs.deviceId = deviceId;
+					if (filters.printer) qs.deviceId = filters.printer;
 					const res = await bambuApiRequest.call(this, 'GET', '/v1/user-service/my/tasks', qs);
-					const tasks = (res.tasks ?? res.hits) as IDataObject[] | undefined;
+					const tasks = (res.hits ?? res.tasks) as IDataObject[] | undefined;
 					for (const t of Array.isArray(tasks) ? tasks : []) {
-						returnData.push({ json: t, pairedItem: { item: i } });
+						const start = t.startTime ? Date.parse(t.startTime as string) : NaN;
+						const end = t.endTime ? Date.parse(t.endTime as string) : NaN;
+						push({
+							...t,
+							statusText: STATUS_TEXT[Number(t.status)] ?? String(t.status),
+							durationMinutes: Number.isFinite(end - start)
+								? Math.round((end - start) / 60_000)
+								: undefined,
+						});
 					}
 				} else {
 					throw new NodeOperationError(
 						this.getNode(),
 						`Unsupported operation: ${resource}.${operation}`,
-						{
-							itemIndex: i,
-						},
+						{ itemIndex: i },
 					);
 				}
 			} catch (error) {
@@ -323,4 +317,24 @@ export class BambuLab implements INodeType {
 
 		return [returnData];
 	}
+}
+
+function startPrintOptions(
+	this: IExecuteFunctions,
+	i: number,
+	fileParam?: string,
+	file?: string,
+): cmd.StartPrintOptions {
+	const o = this.getNodeParameter('printOptions', i, {}) as IDataObject;
+	return {
+		file: file ?? (this.getNodeParameter(fileParam ?? 'fileName', i) as string),
+		plate: (o.plate as number) ?? 1,
+		useAms: (o.useAms as boolean) ?? true,
+		amsMapping: cmd.parseAmsMapping((o.amsMapping as string) ?? '0'),
+		timelapse: (o.timelapse as boolean) ?? false,
+		bedLeveling: (o.bedLeveling as boolean) ?? true,
+		flowCalibration: (o.flowCalibration as boolean) ?? false,
+		vibrationCalibration: (o.vibrationCalibration as boolean) ?? false,
+		urlPrefix: (o.urlPrefix as string) ?? 'ftp:///',
+	};
 }
