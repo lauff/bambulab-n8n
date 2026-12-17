@@ -1,5 +1,5 @@
 {
-	"name": "n8n-nodes-bambulab",
+	"name": "n8n-nodes-bambulab-cloud",
 	"version": "0.1.0",
 	"description": "n8n community node for Bambu Lab 3D printers (Cloud API): read status, control prints and trigger workflows on printer events.",
 	"license": "MIT",

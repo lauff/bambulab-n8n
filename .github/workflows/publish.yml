@@ -1,0 +1,45 @@
+name: Publish to npm
+
+# Publishes whenever main contains a package.json version that is not on npm yet.
+on:
+  push:
+    branches: [main]
+    paths: [package.json]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write # npm provenance
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+      - name: Check whether this version is already published
+        id: check
+        run: |
+          NAME=$(node -p "require('./package.json').name")
+          VERSION=$(node -p "require('./package.json').version")
+          if npm view "$NAME@$VERSION" version >/dev/null 2>&1; then
+            echo "$NAME@$VERSION is already on npm, skipping."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.check.outputs.publish == 'true'
+        run: npm ci
+      - if: steps.check.outputs.publish == 'true'
+        run: npm run lint
+      - if: steps.check.outputs.publish == 'true'
+        run: npm run build
+      - if: steps.check.outputs.publish == 'true'
+        name: Publish
+        run: npm publish --provenance --access public
+        env:
+          RELEASE_MODE: 'true' # lets n8n-node's prepublishOnly guard pass
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
