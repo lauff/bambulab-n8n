@@ -1,6 +1,8 @@
 name: Publish to npm
 
 # Publishes whenever main contains a package.json version that is not on npm yet.
+# Uses npm trusted publishing: no NPM_TOKEN needed. The trusted publisher on npmjs.com
+# must point to lauff/bambulab-n8n, workflow file publish.yml.
 on:
   push:
     branches: [main]
@@ -9,7 +11,7 @@ on:
 
 permissions:
   contents: read
-  id-token: write # npm provenance
+  id-token: write # npm trusted publishing (OIDC) and provenance
 
 jobs:
   publish:
@@ -18,8 +20,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           registry-url: https://registry.npmjs.org
+      - name: Use npm >= 11.5.1 (required for trusted publishing)
+        run: npm install -g npm@latest
       - name: Check whether this version is already published
         id: check
         run: |
@@ -39,7 +43,7 @@ jobs:
         run: npm run build
       - if: steps.check.outputs.publish == 'true'
         name: Publish
-        run: npm publish --provenance --access public
+        # Authenticates via OIDC (trusted publisher on npmjs.com); provenance is added automatically.
+        run: npm publish --access public
         env:
           RELEASE_MODE: 'true' # lets n8n-node's prepublishOnly guard pass
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
