@@ -1,5 +1,5 @@
 {
-	"node": "n8n-nodes-bambulab.bambuLabTrigger",
+	"node": "n8n-nodes-bambulab-cloud.bambuLabTrigger",
 	"nodeVersion": "1.0",
 	"codexVersion": "1.0",
 	"categories": ["Miscellaneous"],

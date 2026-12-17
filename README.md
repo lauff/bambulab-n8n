@@ -1,8 +1,8 @@
-# n8n-nodes-bambulab
+# n8n-nodes-bambulab-cloud
 
 n8n community node for Bambu Lab 3D printers via the Bambu Cloud.
 
-> Status: early development, not yet published to npm.
+> Status: early development.
 > Requires **self-hosted n8n** (the node uses MQTT, which n8n Cloud does not allow for community nodes).
 
 ## Operations
@@ -23,13 +23,13 @@ Keeps an MQTT connection to the printer and starts the workflow on: print starte
 
 ## Installation (self-hosted n8n)
 
-Once published: *Settings → Community Nodes → Install* → `n8n-nodes-bambulab`.
+Once published: *Settings → Community Nodes → Install* → `n8n-nodes-bambulab-cloud`.
 
 Before that, from a tarball (`npm pack` output) in Docker:
 
 ```bash
-docker cp n8n-nodes-bambulab-0.1.0.tgz n8n:/tmp/
-docker exec -it n8n sh -c "mkdir -p ~/.n8n/nodes && cd ~/.n8n/nodes && npm install /tmp/n8n-nodes-bambulab-0.1.0.tgz"
+docker cp n8n-nodes-bambulab-cloud-0.1.0.tgz n8n:/tmp/
+docker exec -it n8n sh -c "mkdir -p ~/.n8n/nodes && cd ~/.n8n/nodes && npm install /tmp/n8n-nodes-bambulab-cloud-0.1.0.tgz"
 docker restart n8n
 ```
 
