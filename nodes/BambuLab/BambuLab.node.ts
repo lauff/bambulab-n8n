@@ -48,14 +48,14 @@ function buildCommand(this: IExecuteFunctions, operation: string, i: number): ID
 
 export class BambuLab implements INodeType {
 	description: INodeTypeDescription = {
-		displayName: 'Bambu Lab',
+		displayName: 'Bambu Lab Cloud',
 		name: 'bambuLab',
 		icon: { light: 'file:bambulab.svg', dark: 'file:bambulab.dark.svg' },
 		group: ['input'],
 		version: [1],
 		subtitle: '={{$parameter["operation"] + ": " + $parameter["resource"]}}',
 		description: 'Read status of and control Bambu Lab 3D printers via the Bambu Cloud',
-		defaults: { name: 'Bambu Lab' },
+		defaults: { name: 'Bambu Lab Cloud' },
 		inputs: [NodeConnectionTypes.Main],
 		outputs: [NodeConnectionTypes.Main],
 		usableAsTool: true,

@@ -81,7 +81,7 @@ export function detectEvents(
 
 export class BambuLabTrigger implements INodeType {
 	description: INodeTypeDescription = {
-		displayName: 'Bambu Lab Trigger',
+		displayName: 'Bambu Lab Cloud Trigger',
 		name: 'bambuLabTrigger',
 		icon: { light: 'file:../BambuLab/bambulab.svg', dark: 'file:../BambuLab/bambulab.dark.svg' },
 		group: ['trigger'],
@@ -89,7 +89,7 @@ export class BambuLabTrigger implements INodeType {
 		subtitle: '={{$parameter["events"].join(", ")}}',
 		description:
 			'Starts the workflow on Bambu Lab printer events (print finished, failed, paused, errors …)',
-		defaults: { name: 'Bambu Lab Trigger' },
+		defaults: { name: 'Bambu Lab Cloud Trigger' },
 		inputs: [],
 		outputs: [NodeConnectionTypes.Main],
 		credentials: [{ name: 'bambuLabCloudApi', required: true }],
