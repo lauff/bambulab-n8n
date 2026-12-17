@@ -1,7 +1,7 @@
 {
 	"name": "n8n-nodes-bambulab-cloud",
-	"version": "0.1.1",
-	"description": "n8n community node for Bambu Lab 3D printers (Cloud API): read status, control prints and trigger workflows on printer events.",
+	"version": "0.2.0",
+	"description": "n8n community node for Bambu Lab 3D printers (Cloud and LAN): read status, control prints, upload files and trigger workflows on printer events.",
 	"license": "MIT",
 	"homepage": "https://github.com/lauff/bambulab-n8n",
 	"keywords": [
@@ -34,7 +34,8 @@
 		"n8nNodesApiVersion": 1,
 		"strict": false,
 		"credentials": [
-			"dist/credentials/BambuLabCloudApi.credentials.js"
+			"dist/credentials/BambuLabCloudApi.credentials.js",
+			"dist/credentials/BambuLabLanApi.credentials.js"
 		],
 		"nodes": [
 			"dist/nodes/BambuLab/BambuLab.node.js",
@@ -42,6 +43,7 @@
 		]
 	},
 	"dependencies": {
+		"basic-ftp": "^5.3.1",
 		"mqtt": "^5.14.0"
 	},
 	"devDependencies": {

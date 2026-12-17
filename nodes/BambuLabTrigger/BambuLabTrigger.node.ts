@@ -8,16 +8,16 @@ import type {
 	ITriggerResponse,
 } from 'n8n-workflow';
 import { NodeConnectionTypes, NodeOperationError } from 'n8n-workflow';
-import { connect } from 'mqtt';
-
 import {
 	bambuApiRequest,
-	getUserId,
 	mergeReport,
-	mqttBrokerUrl,
-	type CloudCredentials,
+	openMqtt,
+	PUSHALL,
+	resolveTarget,
+	type ConnectionType,
 } from '../BambuLab/transport';
 import { simplifyStatus } from '../BambuLab/status';
+import { testLanConnection } from '../BambuLab/credentialTest';
 
 type BambuEvent =
 	| 'printStarted'
@@ -92,8 +92,32 @@ export class BambuLabTrigger implements INodeType {
 		defaults: { name: 'Bambu Lab Cloud Trigger' },
 		inputs: [],
 		outputs: [NodeConnectionTypes.Main],
-		credentials: [{ name: 'bambuLabCloudApi', required: true }],
+		credentials: [
+			{
+				name: 'bambuLabCloudApi',
+				required: true,
+				displayOptions: { show: { connection: ['cloud'] } },
+			},
+			{
+				name: 'bambuLabLanApi',
+				required: true,
+				testedBy: 'testLanConnection',
+				displayOptions: { show: { connection: ['lan'] } },
+			},
+		],
 		properties: [
+			{
+				displayName: 'Connection',
+				name: 'connection',
+				type: 'options',
+				required: true,
+				noDataExpression: true,
+				options: [
+					{ name: 'Bambu Cloud', value: 'cloud' },
+					{ name: 'LAN', value: 'lan' },
+				],
+				default: 'cloud',
+			},
 			{
 				displayName: 'Printer Name or ID',
 				name: 'printer',
@@ -103,6 +127,7 @@ export class BambuLabTrigger implements INodeType {
 				default: '',
 				description:
 					'Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>',
+				displayOptions: { show: { connection: ['cloud'] } },
 			},
 			{
 				displayName: 'Events',
@@ -139,6 +164,7 @@ export class BambuLabTrigger implements INodeType {
 	};
 
 	methods = {
+		credentialTest: { testLanConnection },
 		loadOptions: {
 			async getPrinters(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
 				const res = await bambuApiRequest.call(this, 'GET', '/v1/iot-service/api/user/bind');
@@ -151,21 +177,18 @@ export class BambuLabTrigger implements INodeType {
 	};
 
 	async trigger(this: ITriggerFunctions): Promise<ITriggerResponse> {
-		const serial = this.getNodeParameter('printer') as string;
+		const connection = this.getNodeParameter('connection', 'cloud') as ConnectionType;
 		const wanted = new Set(this.getNodeParameter('events') as string[]);
 		const progressStep = wanted.has('progress')
 			? (this.getNodeParameter('progressStep') as number)
 			: 0;
-		const creds = (await this.getCredentials('bambuLabCloudApi')) as unknown as CloudCredentials;
-		const uid = await getUserId.call(this, creds);
-
-		const client = connect(mqttBrokerUrl(creds.region), {
-			username: `u_${uid}`,
-			password: creds.accessToken,
-			clientId: `n8n-bambu-trg-${Math.random().toString(16).slice(2, 10)}`,
-			connectTimeout: 15_000,
-			reconnectPeriod: 10_000,
-		});
+		const target = await resolveTarget.call(
+			this,
+			connection,
+			connection !== 'lan' ? (this.getNodeParameter('printer') as string) : undefined,
+		);
+		const serial = target.serial;
+		const { client, close } = await openMqtt(target, true);
 
 		const state: IDataObject = {};
 		let baseline: IDataObject | undefined;
@@ -180,12 +203,7 @@ export class BambuLabTrigger implements INodeType {
 					return;
 				}
 				// one full dump per (re)connect; P-series printers only push deltas afterwards
-				client.publish(
-					`device/${serial}/request`,
-					JSON.stringify({
-						pushing: { sequence_id: '0', command: 'pushall', version: 1, push_target: 1 },
-					}),
-				);
+				client.publish(`device/${serial}/request`, JSON.stringify(PUSHALL));
 			});
 		});
 
@@ -194,7 +212,9 @@ export class BambuLabTrigger implements INodeType {
 				this.emitError(
 					new NodeOperationError(
 						this.getNode(),
-						`Bambu Cloud rejected the login (token expired?): ${err.message}`,
+						connection === 'cloud'
+							? `Bambu Cloud rejected the login (token expired?): ${err.message}`
+							: `Printer rejected the login (wrong access code?): ${err.message}`,
 					),
 				);
 			}
@@ -253,7 +273,7 @@ export class BambuLabTrigger implements INodeType {
 		};
 
 		const closeFunction = async () => {
-			await client.endAsync(true);
+			await close();
 		};
 
 		return { closeFunction, manualTriggerFunction };
